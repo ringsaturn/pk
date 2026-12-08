@@ -36,16 +36,11 @@ const (
 	_TUPLE_LENGTH      = 3
 	_PADDING_CHAR      = "a"
 	_REPLACEMENT_CHARS = "eu"
-
-	// _HIGH_RESOLUTION_OFFSET used when Placekey convert back to H3 ID.
-	// Or will failed when `h3.IsValid(xxx)`.
-	// TODO: check why Go SDK need this but Python SDK doesn't.
-	_HIGH_RESOLUTION_SHIFT = 255
 )
 
 var (
 	_BASE_CELL_SHIFT          = int64(math.Pow(2, 45)) // Adding this will increment the base cell value by 1
-	_UNUSED_RESOLUTION_FILLER = int64(math.Pow(2, (3*(15-_BASE_RESOLUTION))-1))
+	_UNUSED_RESOLUTION_FILLER = int64(1)<<(3*(15-_BASE_RESOLUTION)) - 1
 	_ALPHABET                 string         // build in init
 	_ALPHABET_LENGTH          int64          // build in init
 	_HEADER_BITS              string         // build in init
@@ -56,20 +51,22 @@ var (
 	_WHAT_REGEX               *regexp.Regexp // build in init
 	_WHAT_V2_REGEX            *regexp.Regexp // build in init
 
-	_REPLACEMENT_MAP = map[string]string{
-		"prn":   "pre",
-		"f4nny": "f4nne",
-		"tw4t":  "tw4e",
-		"ngr":   "ngu", // 'u' avoids introducing 'gey'
-		"dck":   "dce",
-		"vjn":   "vju", // 'u' avoids introducing 'jew'
-		"fck":   "fce",
-		"pns":   "pne",
-		"sht":   "she",
-		"kkk":   "kke",
-		"fgt":   "fgu", // 'u' avoids introducing 'gey'
-		"dyk":   "dye",
-		"bch":   "bce",
+	// _REPLACEMENT_MAP must keep its order: cleanString applies it forward,
+	// dirtyString applies it in reverse, same as placekey-py.
+	_REPLACEMENT_MAP = [][2]string{
+		{"prn", "pre"},
+		{"f4nny", "f4nne"},
+		{"tw4t", "tw4e"},
+		{"ngr", "ngu"}, // 'u' avoids introducing 'gey'
+		{"dck", "dce"},
+		{"vjn", "vju"}, // 'u' avoids introducing 'jew'
+		{"fck", "fce"},
+		{"pns", "pne"},
+		{"sht", "she"},
+		{"kkk", "kke"},
+		{"fgt", "fgu"}, // 'u' avoids introducing 'gey'
+		{"dyk", "dye"},
+		{"bch", "bce"},
 	}
 )
 
@@ -155,7 +152,7 @@ func shortenH3Integer(h3Int int64) int64 {
 func unshortenH3Integer(shortInt int64) int64 {
 	unshifted_int := shortInt << (3 * (15 - _BASE_RESOLUTION))
 	rebuilt_int := _HEADER_INT + _UNUSED_RESOLUTION_FILLER - _BASE_CELL_SHIFT + unshifted_int
-	return rebuilt_int + _HIGH_RESOLUTION_SHIFT
+	return rebuilt_int
 }
 
 func encodeH3Int(h3Int int64) string {
@@ -186,8 +183,8 @@ func encodeShortInt(shortInt int64) string {
 }
 
 func cleanString(s string) string {
-	for k, v := range _REPLACEMENT_MAP {
-		s = strings.Replace(s, k, v, -1)
+	for _, kv := range _REPLACEMENT_MAP {
+		s = strings.ReplaceAll(s, kv[0], kv[1])
 	}
 	return s
 }
@@ -226,28 +223,35 @@ func stripEncoding(s string) string {
 }
 
 func dirtyString(s string) string {
-	for k, v := range _REPLACEMENT_MAP {
-		s = strings.Replace(s, k, v, -1)
+	for i := len(_REPLACEMENT_MAP) - 1; i >= 0; i-- {
+		kv := _REPLACEMENT_MAP[i]
+		s = strings.ReplaceAll(s, kv[1], kv[0])
 	}
 	return s
 }
 
-func decodeString(s string) int64 {
+func decodeString(s string) (int64, error) {
 	var val int64
 	reversedS := xstrings.Reverse(s)
 	for i := range len(s) {
 		targetTogetIndex := string(reversedS[i])
-		val += int64(math.Pow(float64(_ALPHABET_LENGTH), float64(i))) *
-			int64(strings.Index(_ALPHABET, targetTogetIndex))
+		idx := strings.Index(_ALPHABET, targetTogetIndex)
+		if idx < 0 {
+			return 0, errors.New("pk: invalid character " + strconv.Quote(targetTogetIndex) + " in where part")
+		}
+		val += int64(math.Pow(float64(_ALPHABET_LENGTH), float64(i))) * int64(idx)
 	}
-	return val
+	return val, nil
 }
 
-func decodeToH3Int(wherePart string) int64 {
+func decodeToH3Int(wherePart string) (int64, error) {
 	code := stripEncoding(wherePart)
 	dirtyEncoding := dirtyString(code)
-	shortedInt := decodeString(dirtyEncoding)
-	return unshortenH3Integer(shortedInt)
+	shortedInt, err := decodeString(dirtyEncoding)
+	if err != nil {
+		return 0, err
+	}
+	return unshortenH3Integer(shortedInt), nil
 }
 
 // PlacekeyToH3 convert placekey to H3 Index
@@ -256,7 +260,11 @@ func PlacekeyToH3(placekey string) (*h3.Cell, error) {
 	if err != nil {
 		return nil, err
 	}
-	idx := h3.Cell(decodeToH3Int(where))
+	h3Int, err := decodeToH3Int(where)
+	if err != nil {
+		return nil, err
+	}
+	idx := h3.Cell(h3Int)
 	return &idx, nil
 }
 

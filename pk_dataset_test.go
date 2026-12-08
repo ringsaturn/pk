@@ -84,3 +84,27 @@ func TestGeoDistanceDataset(t *testing.T) {
 		}
 	}
 }
+
+func TestPlacekeyToH3Dataset(t *testing.T) {
+	lines := strings.Split(string(exampleGeosCSV), "\n")
+	for index, line := range lines {
+		if index == 0 {
+			continue
+		}
+		rawparts := strings.Split(line, ",")
+		if len(rawparts) != 8 {
+			continue
+		}
+		want, err := strconv.ParseInt(rawparts[3], 10, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := pk.PlacekeyToH3(rawparts[4])
+		if err != nil {
+			t.Fatalf("%v: %v", rawparts[4], err)
+		}
+		if int64(*got) != want {
+			t.Errorf("%v: want %v got %v", rawparts[4], want, int64(*got))
+		}
+	}
+}
